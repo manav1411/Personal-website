@@ -6,7 +6,9 @@ name: Refresh LeetCode solves
 # The site itself still accumulates on every page visit, independent of this.
 on:
   schedule:
-    - cron: '0 0 * * *' # daily at 00:00 UTC
+    - cron: '55 23 * * *' # daily at 11:55pm Melbourne time
+      timezone: 'Australia/Melbourne'
+
   workflow_dispatch: {} # allow manual runs from the Actions tab
 
 jobs:
