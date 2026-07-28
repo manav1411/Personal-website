@@ -49,12 +49,13 @@ const LearnPage = async () => {
                 </div>
             </section>
 
-
+            {/*
+            commented our leaderboard and timer for now
             <section className="w-full max-w-4xl mt-12 grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-                {/* <CohortLeaderboard members={cohort} /> */}
+                <CohortLeaderboard members={cohort} />
                     <MockTimer weeks={weeks} />
             </section>
-
+            */}
 
             {/* Footer */}
             <footer className="mt-16 mb-5">
