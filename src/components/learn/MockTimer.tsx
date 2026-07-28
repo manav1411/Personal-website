@@ -18,6 +18,25 @@ function format(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+/** Short beep burst via Web Audio. */
+function playAlarm(ctx: AudioContext) {
+  const now = ctx.currentTime;
+  for (let i = 0; i < 5; i++) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = i % 2 === 0 ? 880 : 660;
+    const t = now + i * 0.35;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.25);
+  }
+}
+
 interface MockTimerProps {
   /** Weekly content — the problem pool is derived from its homework. */
   weeks: Week[];
@@ -44,6 +63,22 @@ export default function MockTimer({ weeks }: MockTimerProps) {
   const [difficulty, setDifficulty] = useState<ProblemDifficulty | 'Any'>('Any');
   const [pick, setPick] = useState<HomeworkProblem | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const prevRemainingRef = useRef(remaining);
+
+  // Browsers block audio until a user gesture — unlock when the timer starts.
+  const unlockAudio = useCallback(() => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new AudioCtx();
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      void audioCtxRef.current.resume();
+    }
+  }, []);
 
   useEffect(() => {
     if (!running) return;
@@ -60,6 +95,21 @@ export default function MockTimer({ weeks }: MockTimerProps) {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
   }, [running]);
+
+  // Ring once when the countdown crosses from >0 to 0.
+  useEffect(() => {
+    const prev = prevRemainingRef.current;
+    prevRemainingRef.current = remaining;
+    if (!(prev > 0 && remaining === 0)) return;
+
+    const ring = async () => {
+      const ctx = audioCtxRef.current;
+      if (!ctx) return;
+      if (ctx.state === 'suspended') await ctx.resume();
+      playAlarm(ctx);
+    };
+    void ring();
+  }, [remaining]);
 
   const setDuration = useCallback((m: number) => {
     setMinutes(m);
@@ -82,10 +132,18 @@ export default function MockTimer({ weeks }: MockTimerProps) {
 
   const shuffle = useCallback(() => {
     if (candidates.length === 0) return;
+    unlockAudio();
     setPick(candidates[Math.floor(Math.random() * candidates.length)]);
     setRemaining(minutes * 60);
     setRunning(true);
-  }, [candidates, minutes]);
+  }, [candidates, minutes, unlockAudio]);
+
+  const toggleRunning = useCallback(() => {
+    setRunning((r) => {
+      if (!r) unlockAudio();
+      return !r;
+    });
+  }, [unlockAudio]);
 
   const done = remaining === 0;
   const empty = pool.length === 0;
@@ -124,7 +182,7 @@ export default function MockTimer({ weeks }: MockTimerProps) {
           <span className="text-sm text-neutral-500 dark:text-neutral-400">
             {empty
               ? 'Add homework problems to build the pool.'
-              : 'Pick a random problem and beat the clock.'}
+              : 'Picks a random homework problem.'}
           </span>
         )}
       </div>
@@ -170,7 +228,7 @@ export default function MockTimer({ weeks }: MockTimerProps) {
         </button>
         <button
           type="button"
-          onClick={() => setRunning((r) => !r)}
+          onClick={toggleRunning}
           disabled={done}
           aria-label={running ? 'Pause' : 'Start'}
           className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm border rounded-md text-neutral-900 dark:text-neutral-100 border-neutral-400 dark:border-neutral-500 hover:bg-neutral-300 dark:hover:bg-neutral-700 disabled:opacity-40"
