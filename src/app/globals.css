@@ -27,6 +27,9 @@ body {
   @apply my-4 overflow-x-auto rounded-md border px-5 py-4
     border-white bg-neutral-100
     dark:border-white dark:bg-neutral-800/80;
+  /* Shrink to the longest line; keep equal padding on both sides. */
+  width: fit-content;
+  max-width: 100%;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.06);
 }
 
@@ -35,7 +38,7 @@ body {
 }
 
 .md-code-block code.hljs {
-  @apply block w-full bg-transparent p-0 font-mono text-[0.875em] leading-[1.7]
+  @apply block w-max max-w-full bg-transparent p-0 font-mono text-[0.875em] leading-[1.7]
     text-neutral-700 dark:text-neutral-300;
   background: transparent !important;
   font-weight: 400;
@@ -138,4 +141,6 @@ body {
 .dark .md-code-block .hljs-operator {
   color: #9a9a9a;
 }
+
+/* Admin WYSIWYG filmstrip thumbs — no special rules needed beyond prose. */
 

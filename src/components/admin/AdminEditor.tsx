@@ -4,7 +4,7 @@
 // POSTs the whole set to /api/admin/content on Save. The server re-validates, so
 // this UI only needs to be convenient, not authoritative.
 
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Plus,
@@ -16,6 +16,8 @@ import {
   Loader2,
   Circle,
   ExternalLink,
+  Copy,
+  Check,
 } from 'lucide-react';
 import type {
   HomeworkProblem,
@@ -26,21 +28,11 @@ import type {
 } from '@/lib/content';
 import { CURRICULUM_WEEK_COUNT } from '@/data/curriculumWeeks';
 import type { LeetCodeProblem } from '@/lib/leetcode';
-import Markdown from '@/components/Markdown';
 import DifficultyBadge from '@/components/learn/DifficultyBadge';
+import SlideWysiwygEditor from '@/components/admin/SlideWysiwygEditor';
+import { findSecondH1SlideIndex, slidesToAgentText } from '@/lib/slides';
 
-// Slides are authored as one Markdown document per week; a line containing only
-// `---` starts a new slide. These helpers convert between that text and the
-// Slide[] we store.
-const SLIDE_DIVIDER = /\n[ \t]*---[ \t]*\n/;
-
-function slidesToText(slides: Slide[]): string {
-  return slides.map((s) => s.content).join('\n---\n');
-}
-
-function textToSlides(text: string): Slide[] {
-  return text.split(SLIDE_DIVIDER).map((content) => ({ content }));
-}
+// Slides are discrete markdown pages (see SlideWysiwygEditor filmstrip).
 
 function emptyTopic(): WeekTopic {
   return { homework: [] };
@@ -86,7 +78,7 @@ export default function AdminEditor({ initialWeeks }: { initialWeeks: Week[] }) 
   const [weeks, setWeeks] = useState<Week[]>(() =>
     structuredClone(initialWeeks)
   );
-  const [expanded, setExpanded] = useState<Set<number>>(() => new Set([0]));
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [status, setStatus] = useState<
     { kind: 'idle' | 'saving' | 'saved' | 'error'; message?: string }
   >({ kind: 'idle' });
@@ -150,7 +142,7 @@ export default function AdminEditor({ initialWeeks }: { initialWeeks: Week[] }) 
   return (
     <main className="flex min-h-screen flex-col items-center">
       {/* Sticky action bar */}
-      <div className="sticky top-0 z-10 w-full max-w-4xl mt-6 mb-6 flex items-center gap-3 py-3">
+      <div className="sticky top-0 z-10 w-full max-w-6xl mt-6 mb-6 flex items-center gap-3 py-3">
         <h1 className="text-3xl font-bold">Admin</h1>
         <span className="text-sm text-neutral-500 dark:text-neutral-400">
           Editing the Learn page
@@ -189,7 +181,7 @@ export default function AdminEditor({ initialWeeks }: { initialWeeks: Week[] }) 
         </div>
       </div>
 
-      <div className="w-full max-w-4xl flex flex-col gap-4 pb-24">
+      <div className="w-full max-w-6xl flex flex-col gap-4 pb-24">
         {weeks.map((week, wi) => {
           const weekTitle = week.title || 'Untitled week';
           return (
@@ -287,42 +279,28 @@ export default function AdminEditor({ initialWeeks }: { initialWeeks: Week[] }) 
                   onChange={(next) =>
                     mutate((d) => {
                       d[wi].slides = next;
-                      // Keep topic-2 start in range after slide count changes.
-                      if (d[wi].topic2SlideStart >= next.length) {
-                        d[wi].topic2SlideStart = Math.max(0, next.length - 1);
+                      // Keep topic-2 in range; prefer the 2nd H1 slide as default
+                      // when the previous target vanished.
+                      const auto = findSecondH1SlideIndex(next);
+                      if (next.length === 0) {
+                        d[wi].topic2SlideStart = 0;
+                      } else if (d[wi].topic2SlideStart >= next.length) {
+                        d[wi].topic2SlideStart =
+                          auto ?? Math.max(0, next.length - 1);
                       }
                     })
                   }
                 />
 
-                <div>
-                  <label className={labelClass}>
-                    Topic 2 starts at slide (1-based)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={Math.max(1, week.slides.length)}
-                    className={`${inputClass} w-32`}
-                    value={week.slides.length === 0 ? 1 : week.topic2SlideStart + 1}
-                    disabled={week.slides.length === 0}
-                    onChange={(e) =>
-                      mutate((d) => {
-                        const oneBased = Number(e.target.value);
-                        const max = Math.max(1, d[wi].slides.length);
-                        const clamped = Math.min(
-                          Math.max(Number.isFinite(oneBased) ? oneBased : 1, 1),
-                          max
-                        );
-                        d[wi].topic2SlideStart = clamped - 1;
-                      })
-                    }
-                  />
-                  <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                    Hovering Slides on Learn jumps here for Topic 2. Topic 1
-                    always starts at slide 1.
-                  </p>
-                </div>
+                <Topic2StartField
+                  slides={week.slides}
+                  topic2SlideStart={week.topic2SlideStart}
+                  onChange={(start) =>
+                    mutate((d) => {
+                      d[wi].topic2SlideStart = start;
+                    })
+                  }
+                />
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                   {([0, 1] as const).map((ti) => (
@@ -383,62 +361,143 @@ function SlidesEditor({
   slides: Slide[];
   onChange: (next: Slide[]) => void;
 }) {
-  const text = slidesToText(slides);
-  // Preview each non-empty slide separately so authors see exactly how the deck
-  // will paginate. Empty trailing chunks (while typing a divider) are hidden.
-  const previewSlides = text.split(SLIDE_DIVIDER);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const agentText = slidesToAgentText(slides);
+
+  const copyAll = async () => {
+    if (!agentText) return;
+    try {
+      await navigator.clipboard.writeText(agentText);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard may be blocked; ignore — button still usable next click.
+    }
+  };
 
   return (
     <section>
-      <div className="flex items-center justify-between mb-1">
+      <div className="flex items-center justify-between gap-2 mb-1">
         <h3 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
-          Slides ({previewSlides.filter((s) => s.trim().length > 0).length})
+          Slides ({slides.length})
         </h3>
+        <button
+          type="button"
+          onClick={copyAll}
+          disabled={!agentText}
+          title="Copy all slides for pasting into an AI chat"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border rounded-md text-neutral-700 dark:text-neutral-300 border-neutral-400 dark:border-neutral-600 hover:bg-neutral-300 dark:hover:bg-neutral-700 disabled:opacity-40 disabled:pointer-events-none"
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          {copied ? 'Copied' : 'Copy all'}
+        </button>
       </div>
       <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-2">
-        Write slides in Markdown. Put <code>---</code> on its own line to start a
-        new slide.
+        Preview matches Learn fullscreen on this display. Filmstrip to switch;
+        Prev/Next below; + / × to insert or delete. Copy all includes slide
+        markers for AI chats.
       </p>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {/* Editor */}
-        <div>
-          <label className={labelClass}>Markdown</label>
-          <textarea
-            className={`${inputClass} font-mono min-h-[24rem] leading-relaxed resize-y`}
-            placeholder={
-              '# Arrays & Hashing\n\nSome intro text.\n\n- point one\n- point two\n\n---\n\n## Example\n\n```py\nprint("hi")\n```'
-            }
-            value={text}
-            onChange={(e) => onChange(textToSlides(e.target.value))}
-          />
-        </div>
-        {/* Live preview */}
-        <div>
-          <label className={labelClass}>Preview</label>
-          <div className="min-h-[24rem] rounded-md border border-neutral-400 dark:border-neutral-600 bg-white dark:bg-neutral-900 p-3 overflow-y-auto flex flex-col gap-3">
-            {previewSlides.every((s) => s.trim().length === 0) ? (
-              <p className="text-sm text-neutral-400 dark:text-neutral-500 italic">
-                Nothing to preview yet.
-              </p>
-            ) : (
-              previewSlides.map((content, i) =>
-                content.trim().length === 0 ? null : (
-                  <div
-                    key={i}
-                    className="border border-neutral-200 dark:border-neutral-700 rounded-md p-3"
-                  >
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500 mb-2">
-                      Slide {i + 1}
-                    </div>
-                    <Markdown>{content}</Markdown>
-                  </div>
-                )
-              )
-            )}
-          </div>
-        </div>
-      </div>
+      <SlideWysiwygEditor slides={slides} onChange={onChange} />
     </section>
+  );
+}
+
+/**
+ * Topic 2 jump target. Defaults to the 2nd H1 slide; local draft state avoids
+ * the controlled number-input bug where typing concatenates and clamps to max.
+ */
+function Topic2StartField({
+  slides,
+  topic2SlideStart,
+  onChange,
+}: {
+  slides: Slide[];
+  topic2SlideStart: number;
+  onChange: (zeroBased: number) => void;
+}) {
+  const auto = findSecondH1SlideIndex(slides);
+  const max = Math.max(1, slides.length);
+  const committed = slides.length === 0 ? 1 : topic2SlideStart + 1;
+
+  // Local draft while typing; commit on blur / Enter.
+  const [draft, setDraft] = useState(String(committed));
+  const [focused, setFocused] = useState(false);
+  const [manual, setManual] = useState(false);
+  const prevAutoRef = useRef<number | null>(null);
+
+  // Sync from parent when not editing.
+  useEffect(() => {
+    if (!focused) setDraft(String(committed));
+  }, [committed, focused]);
+
+  // Adopt the 2nd H1 whenever it changes, unless the user overrode manually.
+  useEffect(() => {
+    if (auto === null) return;
+    if (prevAutoRef.current === auto) return;
+    prevAutoRef.current = auto;
+    if (!manual && topic2SlideStart !== auto) onChange(auto);
+  }, [auto, manual, onChange, topic2SlideStart]);
+
+  const commit = (raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    const oneBased = Number.isFinite(parsed) ? parsed : committed;
+    const clamped = Math.min(Math.max(oneBased, 1), max);
+    setDraft(String(clamped));
+    setManual(true);
+    onChange(clamped - 1);
+  };
+
+  return (
+    <div>
+      <label className={labelClass}>Topic 2 starts at slide (1-based)</label>
+      <div className="flex items-center gap-2 flex-wrap">
+        <input
+          type="number"
+          min={1}
+          max={max}
+          className={`${inputClass} w-32`}
+          value={draft}
+          disabled={slides.length === 0}
+          onFocus={() => setFocused(true)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={(e) => {
+            setFocused(false);
+            commit(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.currentTarget.blur();
+            }
+          }}
+        />
+        {auto !== null && (manual || topic2SlideStart !== auto) && (
+          <button
+            type="button"
+            className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+            onClick={() => {
+              setManual(false);
+              onChange(auto);
+              setDraft(String(auto + 1));
+            }}
+          >
+            Reset to 2nd H1 (slide {auto + 1})
+          </button>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+        Defaults to the second slide with an H1 (<code># Title</code>). Hovering
+        Slides on Learn jumps here for Topic 2. Topic 1 always starts at slide 1.
+      </p>
+    </div>
   );
 }
 

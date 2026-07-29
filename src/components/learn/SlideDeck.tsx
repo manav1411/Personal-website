@@ -66,7 +66,7 @@ export default function SlideDeck({
       */}
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
         <div className="min-h-full flex flex-col justify-center py-2">
-          <Markdown className="w-full max-w-4xl mx-auto prose-lg sm:prose-xl">
+          <Markdown className="w-full max-w-none prose-lg sm:prose-xl">
             {slide.content}
           </Markdown>
         </div>
