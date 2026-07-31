@@ -22,6 +22,7 @@ import {
 import type {
   HomeworkProblem,
   Slide,
+  Visualisation,
   Week,
   WeekTask,
   WeekTopic,
@@ -30,7 +31,11 @@ import { CURRICULUM_WEEK_COUNT } from '@/data/curriculumWeeks';
 import type { LeetCodeProblem } from '@/lib/leetcode';
 import DifficultyBadge from '@/components/learn/DifficultyBadge';
 import SlideWysiwygEditor from '@/components/admin/SlideWysiwygEditor';
-import { findSecondH1SlideIndex, slidesToAgentText } from '@/lib/slides';
+import {
+  findSecondH1SlideIndex,
+  removeVisualisationRef,
+  slidesToAgentText,
+} from '@/lib/slides';
 
 // Slides are discrete markdown pages (see SlideWysiwygEditor filmstrip).
 
@@ -47,6 +52,7 @@ function emptyWeek(weekNumber: number): Week {
     topic2SlideStart: 0,
     topics: [emptyTopic(), emptyTopic()],
     tasks: [],
+    visualisations: [],
   };
 }
 
@@ -276,6 +282,7 @@ export default function AdminEditor({ initialWeeks }: { initialWeeks: Week[] }) 
 
                 <SlidesEditor
                   slides={week.slides}
+                  visualisations={week.visualisations ?? []}
                   onChange={(next) =>
                     mutate((d) => {
                       d[wi].slides = next;
@@ -288,6 +295,23 @@ export default function AdminEditor({ initialWeeks }: { initialWeeks: Week[] }) 
                         d[wi].topic2SlideStart =
                           auto ?? Math.max(0, next.length - 1);
                       }
+                    })
+                  }
+                  onVisualisationsChange={(fn) =>
+                    mutate((d) => {
+                      d[wi].visualisations ??= [];
+                      fn(d[wi].visualisations as Visualisation[]);
+                    })
+                  }
+                  onDeleteVisualisation={(id) =>
+                    mutate((d) => {
+                      d[wi].visualisations = (d[wi].visualisations ?? []).filter(
+                        (v) => v.id !== id
+                      );
+                      // Drop any slide references so nothing points at a dead viz.
+                      d[wi].slides = d[wi].slides.map((s) => ({
+                        content: removeVisualisationRef(s.content, id),
+                      }));
                     })
                   }
                 />
@@ -356,10 +380,16 @@ export default function AdminEditor({ initialWeeks }: { initialWeeks: Week[] }) 
 
 function SlidesEditor({
   slides,
+  visualisations,
   onChange,
+  onVisualisationsChange,
+  onDeleteVisualisation,
 }: {
   slides: Slide[];
+  visualisations: Visualisation[];
   onChange: (next: Slide[]) => void;
+  onVisualisationsChange: (fn: (draft: Visualisation[]) => void) => void;
+  onDeleteVisualisation: (id: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -406,7 +436,13 @@ function SlidesEditor({
         Prev/Next below; + / × to insert or delete. Copy all includes slide
         markers for AI chats.
       </p>
-      <SlideWysiwygEditor slides={slides} onChange={onChange} />
+      <SlideWysiwygEditor
+        slides={slides}
+        onChange={onChange}
+        visualisations={visualisations}
+        onVisualisationsChange={onVisualisationsChange}
+        onDeleteVisualisation={onDeleteVisualisation}
+      />
     </section>
   );
 }
@@ -439,10 +475,18 @@ function Topic2StartField({
     if (!focused) setDraft(String(committed));
   }, [committed, focused]);
 
-  // Adopt the 2nd H1 whenever it changes, unless the user overrode manually.
+  // Follow the 2nd H1 only when it *moves during this editing session*
+  // (slides changed). Never overwrite a persisted value on mount — that was
+  // resetting a custom Topic 2 start every time the admin page loaded.
   useEffect(() => {
     if (auto === null) return;
-    if (prevAutoRef.current === auto) return;
+    const prev = prevAutoRef.current;
+    if (prev === null) {
+      prevAutoRef.current = auto;
+      if (topic2SlideStart !== auto) setManual(true);
+      return;
+    }
+    if (prev === auto) return;
     prevAutoRef.current = auto;
     if (!manual && topic2SlideStart !== auto) onChange(auto);
   }, [auto, manual, onChange, topic2SlideStart]);

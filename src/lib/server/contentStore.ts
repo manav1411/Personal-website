@@ -13,6 +13,7 @@ import type {
   HomeworkProblem,
   ProblemDifficulty,
   Slide,
+  Visualisation,
   Week,
   WeekTask,
   WeekTopic,
@@ -128,6 +129,51 @@ function normalizeTask(input: unknown, weekNumber: number, index: number): WeekT
       ? providedId
       : `w${weekNumber}-task-${index + 1}`;
   return { id, label };
+}
+
+function slugify(value: string, fallback: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return slug.length ? slug : fallback;
+}
+
+function normalizeVisualisation(
+  input: unknown,
+  index: number,
+  seen: Set<string>
+): Visualisation | null {
+  if (!input || typeof input !== 'object') return null;
+  const raw = input as Record<string, unknown>;
+  const label = nonEmpty(raw.label, 200);
+  const code = str(raw.code, MAX_CODE);
+  if (!label || !code || !code.trim().length) return null;
+
+  const providedId = str(raw.id, 64);
+  let id =
+    providedId && /^[a-z0-9-]{1,64}$/.test(providedId)
+      ? providedId
+      : slugify(label, `viz-${index + 1}`);
+  // Guarantee uniqueness within the week so slide references stay unambiguous.
+  if (seen.has(id)) {
+    let n = 2;
+    while (seen.has(`${id}-${n}`)) n++;
+    id = `${id}-${n}`;
+  }
+  seen.add(id);
+
+  return { id, label, code };
+}
+
+function normalizeVisualisations(input: unknown): Visualisation[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  return input
+    .slice(0, MAX_ARRAY)
+    .map((v, i) => normalizeVisualisation(v, i, seen))
+    .filter((v): v is Visualisation => v !== null);
 }
 
 function emptyTopic(): WeekTopic {
@@ -260,6 +306,8 @@ function normalizeWeek(input: unknown): Week | null {
         .filter((t): t is WeekTask => t !== null)
     : [];
 
+  const visualisations = normalizeVisualisations(raw.visualisations);
+
   // Dual-topic payloads honour the stored flag. Legacy weeks have no flag —
   // unlock week 1 (seed default), keep the rest locked.
   const accessible = isLegacy
@@ -278,6 +326,7 @@ function normalizeWeek(input: unknown): Week | null {
   };
 
   if (tasks.length) week.tasks = tasks;
+  if (visualisations.length) week.visualisations = visualisations;
 
   return week;
 }
@@ -328,6 +377,9 @@ export function ensureCurriculumWeeks(weeks: Week[]): Week[] {
       topics,
     };
     if (existing.tasks?.length) week.tasks = existing.tasks;
+    if (existing.visualisations?.length) {
+      week.visualisations = normalizeVisualisations(existing.visualisations);
+    }
     ensured.push(week);
   }
 

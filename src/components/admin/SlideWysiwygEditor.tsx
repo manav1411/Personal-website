@@ -33,9 +33,25 @@ import {
   ChevronRight,
   Plus,
   X,
+  ChevronDown,
+  Pencil,
+  Trash2,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
 } from 'lucide-react';
-import type { Slide } from '@/lib/content';
+import type { Slide, Visualisation } from '@/lib/content';
 import MarkdownPreview from '@/components/Markdown';
+import { Visualisation as VisualisationNode } from '@/components/admin/VisualisationNode';
+import VisualisationModal, {
+  type VisualisationEditing,
+} from '@/components/admin/VisualisationModal';
+import {
+  AlignableHeading,
+  AlignableParagraph,
+  slideTextAlign,
+} from '@/components/admin/alignableBlocks';
+import { VizRegistryProvider } from '@/components/learn/visualisations/context';
 
 const lowlight = createLowlight(common);
 lowlight.register('python', python);
@@ -93,16 +109,22 @@ function slideTitle(content: string, index: number): string {
 export default function SlideWysiwygEditor({
   slides,
   onChange,
+  visualisations,
+  onVisualisationsChange,
+  onDeleteVisualisation,
 }: {
   slides: Slide[];
   onChange: (next: Slide[]) => void;
+  visualisations: Visualisation[];
+  onVisualisationsChange: (fn: (draft: Visualisation[]) => void) => void;
+  onDeleteVisualisation: (id: string) => void;
 }) {
   const deck = ensureDeck(slides);
   const [index, setIndex] = useState(0);
   const safeIndex = Math.min(Math.max(index, 0), deck.length - 1);
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const activeThumbRef = useRef<HTMLButtonElement>(null);
+  const activeThumbRef = useRef<HTMLDivElement>(null);
   const slidesRef = useRef(slides);
   const indexRef = useRef(safeIndex);
   slidesRef.current = slides;
@@ -202,6 +224,7 @@ export default function SlideWysiwygEditor({
   const stageReady = scale > 0;
 
   return (
+    <VizRegistryProvider visualisations={visualisations}>
     <div
       ref={rootRef}
       tabIndex={-1}
@@ -230,6 +253,9 @@ export default function SlideWysiwygEditor({
         content={deck[safeIndex]?.content ?? ''}
         onChange={updateCurrentContent}
         editorKey={safeIndex}
+        visualisations={visualisations}
+        onVisualisationsChange={onVisualisationsChange}
+        onDeleteVisualisation={onDeleteVisualisation}
       >
         {(editor) => (
           <>
@@ -295,6 +321,7 @@ export default function SlideWysiwygEditor({
         )}
       </SlideToolbar>
     </div>
+    </VizRegistryProvider>
   );
 }
 
@@ -331,7 +358,7 @@ function InsertGap({
 }
 
 const FilmstripThumb = forwardRef<
-  HTMLButtonElement,
+  HTMLDivElement,
   {
     index: number;
     content: string;
@@ -346,19 +373,33 @@ const FilmstripThumb = forwardRef<
 ) {
   return (
     <div className="group/thumb relative shrink-0">
-      <button
+      {/*
+        A div (not a button): the scaled preview can contain live visualisations
+        which render their own <button>s, and a button-in-button is invalid HTML
+        that breaks hydration. role/tabIndex keep it keyboard-operable.
+      */}
+      <div
         ref={ref}
-        type="button"
+        role="button"
+        tabIndex={0}
         onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
         title={slideTitle(content, index)}
         aria-label={`Slide ${index + 1}`}
         aria-current={active ? 'true' : undefined}
-        className={`relative block w-[7.5rem] h-[4.75rem] rounded-md border overflow-hidden text-left transition-colors ${
+        className={`relative block w-[7.5rem] h-[4.75rem] rounded-md border overflow-hidden text-left cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
           active
             ? 'border-blue-500 ring-2 ring-blue-500/30'
             : 'border-neutral-300 dark:border-neutral-600 hover:border-neutral-400 dark:hover:border-neutral-500'
         } bg-zinc-100 dark:bg-neutral-900`}
       >
+        {/* Non-interactive miniature: block pointer events so nested viz
+            controls can't steal clicks from the thumbnail. */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none p-1.5">
           <div className="origin-top-left scale-[0.28] w-[357%] h-[357%]">
             {content.trim() ? (
@@ -373,7 +414,7 @@ const FilmstripThumb = forwardRef<
         <span className="absolute bottom-1 left-1.5 text-[10px] font-semibold tabular-nums text-neutral-500 dark:text-neutral-400 bg-zinc-100/90 dark:bg-neutral-900/90 px-1 rounded">
           {index + 1}
         </span>
-      </button>
+      </div>
       {canDelete && (
         <button
           type="button"
@@ -398,11 +439,17 @@ function SlideToolbar({
   content,
   onChange,
   editorKey,
+  visualisations,
+  onVisualisationsChange,
+  onDeleteVisualisation,
   children,
 }: {
   content: string;
   onChange: (md: string) => void;
   editorKey: number;
+  visualisations: Visualisation[];
+  onVisualisationsChange: (fn: (draft: Visualisation[]) => void) => void;
+  onDeleteVisualisation: (id: string) => void;
   children: (editor: Editor | null) => ReactNode;
 }) {
   const lastEmittedRef = useRef(content);
@@ -415,6 +462,9 @@ function SlideToolbar({
     lastEmittedRef.current = content;
   }
 
+  const [vizOpen, setVizOpen] = useState(false);
+  const [editing, setEditing] = useState<VisualisationEditing | null>(null);
+
   const editor = useEditor(
     {
       immediatelyRender: false,
@@ -423,11 +473,16 @@ function SlideToolbar({
         StarterKit.configure({
           codeBlock: false,
           horizontalRule: false,
-          heading: { levels: [1, 2, 3] },
+          // Replaced by Alignable* so text-align survives markdown round-trips.
+          heading: false,
+          paragraph: false,
           code: {
             HTMLAttributes: { class: 'md-inline-code' },
           },
         }),
+        AlignableParagraph,
+        AlignableHeading,
+        slideTextAlign,
         CodeBlockLowlight.configure({
           lowlight,
           defaultLanguage: 'python',
@@ -435,6 +490,7 @@ function SlideToolbar({
             class: 'md-code-block not-prose',
           },
         }),
+        VisualisationNode,
         Markdown,
       ],
       content: content || '',
@@ -462,6 +518,33 @@ function SlideToolbar({
     lastEmittedRef.current = content;
     editor?.commands?.setContent(content || '', { contentType: 'markdown' });
   }, [editor, content]);
+
+  // Insert a reference to one of the week's visualisations. It renders live as
+  // a card in the editor and in the deck.
+  const insertViz = (viz: Visualisation) => {
+    setVizOpen(false);
+    if (!editor) return;
+    editor
+      .chain()
+      .focus()
+      .insertContent({
+        type: 'visualisation',
+        attrs: { refId: viz.id, label: viz.label, width: 100 },
+      })
+      .run();
+  };
+
+  const handleSaveViz = (viz: Visualisation) => {
+    const mode = editing?.mode;
+    onVisualisationsChange((draft) => {
+      const i = draft.findIndex((v) => v.id === viz.id);
+      if (i >= 0) draft[i] = viz;
+      else draft.push(viz);
+    });
+    setEditing(null);
+    // Auto-insert brand-new visualisations so the point is immediate.
+    if (mode === 'create') insertViz(viz);
+  };
 
   return (
     <div className="flex flex-col">
@@ -545,8 +628,142 @@ function SlideToolbar({
         >
           <Code2 size={15} />
         </button>
+        <span className="w-px h-4 mx-1 bg-neutral-300 dark:bg-neutral-600" />
+        <button
+          type="button"
+          aria-label="Align left"
+          className={`${toolbarBtn} ${editor?.isActive({ textAlign: 'left' }) ? toolbarBtnActive : ''}`}
+          onClick={() => editor?.chain().focus().setTextAlign('left').run()}
+        >
+          <AlignLeft size={15} />
+        </button>
+        <button
+          type="button"
+          aria-label="Align center"
+          className={`${toolbarBtn} ${editor?.isActive({ textAlign: 'center' }) ? toolbarBtnActive : ''}`}
+          onClick={() => editor?.chain().focus().setTextAlign('center').run()}
+        >
+          <AlignCenter size={15} />
+        </button>
+        <button
+          type="button"
+          aria-label="Align right"
+          className={`${toolbarBtn} ${editor?.isActive({ textAlign: 'right' }) ? toolbarBtnActive : ''}`}
+          onClick={() => editor?.chain().focus().setTextAlign('right').run()}
+        >
+          <AlignRight size={15} />
+        </button>
+
+        <span className="flex-1" />
+
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={vizOpen}
+            disabled={!editor}
+            onClick={() => setVizOpen((o) => !o)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-neutral-700 dark:text-neutral-200 border border-neutral-400 dark:border-neutral-500 hover:bg-neutral-300 dark:hover:bg-neutral-700 disabled:opacity-30 disabled:pointer-events-none"
+          >
+            Insert visualisation
+            <ChevronDown size={13} className="opacity-70" />
+          </button>
+
+          {vizOpen && (
+            <>
+              <button
+                type="button"
+                aria-label="Close menu"
+                className="fixed inset-0 z-20 cursor-default"
+                onClick={() => setVizOpen(false)}
+              />
+              <div
+                role="menu"
+                className="absolute right-0 top-full mt-1 z-30 w-72 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 shadow-lg py-1"
+              >
+                <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+                  This week&apos;s visualisations
+                </p>
+                {visualisations.length === 0 ? (
+                  <p className="px-3 py-2 text-xs text-neutral-500 dark:text-neutral-400">
+                    None yet — add one below.
+                  </p>
+                ) : (
+                  visualisations.map((viz, i) => (
+                    <div
+                      key={viz.id}
+                      className="group/vizrow flex items-center gap-1 pl-3 pr-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-700"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => insertViz(viz)}
+                        title="Insert into slide"
+                        className="flex-1 min-w-0 text-left py-1.5 text-sm text-neutral-800 dark:text-neutral-100"
+                      >
+                        <span className="block truncate">{viz.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Edit ${viz.label}`}
+                        title="Edit"
+                        onClick={() => {
+                          setVizOpen(false);
+                          setEditing({ mode: 'edit', index: i, viz });
+                        }}
+                        className="shrink-0 p-1.5 rounded text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-600 hover:text-neutral-800 dark:hover:text-neutral-100"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${viz.label}`}
+                        title="Delete (also removes it from all slides)"
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Delete "${viz.label}"? It will also be removed from any slides that use it.`
+                            )
+                          ) {
+                            onDeleteVisualisation(viz.id);
+                          }
+                        }}
+                        className="shrink-0 p-1.5 rounded text-neutral-500 dark:text-neutral-400 hover:bg-rose-100 dark:hover:bg-rose-900/40 hover:text-rose-600 dark:hover:text-rose-400"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))
+                )}
+                <div className="mt-1 pt-1 border-t border-neutral-200 dark:border-neutral-700">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setVizOpen(false);
+                      setEditing({ mode: 'create' });
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-neutral-100 dark:hover:bg-neutral-700"
+                  >
+                    <Plus size={14} />
+                    Add visualisation…
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
       </div>
       {children(editor)}
+
+      {editing && (
+        <VisualisationModal
+          editing={editing}
+          existingIds={visualisations.map((v) => v.id)}
+          onClose={() => setEditing(null)}
+          onSave={handleSaveViz}
+        />
+      )}
     </div>
   );
 }

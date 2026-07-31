@@ -6,9 +6,11 @@
 
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import rehypeRaw from 'rehype-raw';
 import type { Components } from 'react-markdown';
 import hljs from 'highlight.js/lib/core';
 import python from 'highlight.js/lib/languages/python';
+import VizRef from '@/components/learn/visualisations/VizRef';
 
 hljs.registerLanguage('python', python);
 hljs.registerLanguage('py', python);
@@ -27,6 +29,13 @@ const components: Components = {
   code: ({ className, children }) => {
     const text = String(children).replace(/\n$/, '');
     const language = /language-(\w+)/.exec(className || '')?.[1];
+
+    // ```viz fences are live visualisations (a week visualisation id, or, for
+    // legacy content, inline source) rather than source dumps.
+    if (language === 'viz') {
+      return <VizRef body={text} />;
+    }
+
     // Fenced blocks get a language class (or are multi-line); bare `code` is inline.
     const isBlock =
       Boolean(language) || text.includes('\n') || className?.includes('language-');
@@ -58,7 +67,13 @@ export default function Markdown({
     <div
       className={`prose prose-neutral dark:prose-invert max-w-none prose-code:before:content-none prose-code:after:content-none ${className}`}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        // Trusted admin-authored HTML (text-align on p/h*). Keeps alignment
+        // round-tripped from the TipTap editor.
+        rehypePlugins={[rehypeRaw]}
+        components={components}
+      >
         {children}
       </ReactMarkdown>
     </div>

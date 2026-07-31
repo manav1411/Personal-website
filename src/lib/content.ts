@@ -35,6 +35,19 @@ export interface WeekTopic {
   homework: HomeworkProblem[];
 }
 
+/**
+ * A named, live-rendered visualisation belonging to a week. The `code` is a
+ * self-contained React component authored in the /admin split editor and
+ * compiled in the browser (see LiveViz). Slides reference a visualisation by
+ * `id`, so the list is scoped per week. `id` must be stable — it's what slides
+ * point at.
+ */
+export interface Visualisation {
+  id: string;
+  label: string;
+  code: string;
+}
+
 export interface Week {
   /**
    * 1-based position of the week. This mirrors the ordering in the editor (the
@@ -55,4 +68,6 @@ export interface Week {
   /** Left and right topic sections (names + homework). */
   topics: [WeekTopic, WeekTopic];
   tasks?: WeekTask[];
+  /** Live visualisations for this week, referenced from slides by id. */
+  visualisations?: Visualisation[];
 }

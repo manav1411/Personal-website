@@ -33,6 +33,45 @@ export function findSecondH1SlideIndex(slides: Slide[]): number | null {
 }
 
 /**
+ * Parse a ```viz fence body. Bodies are normally `id` or `id 75` (width %).
+ * Anything else is treated as a legacy inline source string (width unused).
+ */
+export function parseVizFenceBody(body: string): {
+  id: string;
+  width: number;
+  isRef: boolean;
+} {
+  const trimmed = body.trim();
+  const m = /^([a-z0-9-]+)(?:\s+(\d{1,3}))?$/i.exec(trimmed);
+  if (m) {
+    const width = m[2]
+      ? Math.min(100, Math.max(15, Number.parseInt(m[2], 10)))
+      : 100;
+    return { id: m[1], width, isRef: true };
+  }
+  return { id: trimmed, width: 100, isRef: false };
+}
+
+/** Serialise a viz fence body from id + optional width percent. */
+export function formatVizFenceBody(id: string, width = 100): string {
+  const w = Math.min(100, Math.max(15, Math.round(width)));
+  return w === 100 ? id : `${id} ${w}`;
+}
+
+/**
+ * Remove any ```viz fences referencing `id` from a slide's markdown. Used when
+ * a visualisation is deleted so no slide is left pointing at a dead reference.
+ */
+export function removeVisualisationRef(content: string, id: string): string {
+  const fence = /```viz[^\S\n]*\n([\s\S]*?)\n```/g;
+  const stripped = content.replace(fence, (match, body: string) => {
+    const { id: refId, isRef } = parseVizFenceBody(body);
+    return isRef && refId === id ? '' : match;
+  });
+  return stripped.replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+}
+
+/**
  * Flatten a deck into plain text with explicit slide markers — handy for
  * pasting into an AI chat. Empty trailing slides are omitted.
  */

@@ -159,6 +159,7 @@ export default function WeekCard({
             key={modal.startIndex}
             slides={week.slides}
             initialIndex={modal.startIndex}
+            visualisations={week.visualisations}
           />
         )}
       </Modal>

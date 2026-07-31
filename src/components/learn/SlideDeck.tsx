@@ -6,16 +6,20 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { Slide } from '@/lib/content';
+import type { Slide, Visualisation } from '@/lib/content';
 import Markdown from '@/components/Markdown';
+import { VizRegistryProvider } from '@/components/learn/visualisations/context';
 
 export default function SlideDeck({
   slides,
   initialIndex = 0,
+  visualisations = [],
 }: {
   slides: Slide[];
   /** 0-based slide to open on (clamped). */
   initialIndex?: number;
+  /** The week's visualisations, so slide viz-refs resolve to real code. */
+  visualisations?: Visualisation[];
 }) {
   const count = slides.length;
   const clampedStart =
@@ -58,6 +62,7 @@ export default function SlideDeck({
   const slide = slides[index];
 
   return (
+    <VizRegistryProvider visualisations={visualisations}>
     <div className="flex flex-col flex-1 min-h-0">
       {/*
         Scroll lives here. Inner min-h-full + justify-center centers short
@@ -99,5 +104,6 @@ export default function SlideDeck({
         </button>
       </div>
     </div>
+    </VizRegistryProvider>
   );
 }
